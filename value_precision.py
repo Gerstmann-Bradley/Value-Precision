@@ -51,6 +51,7 @@ _TYPE_MAX_SHIFT = 5  # highest exponent on the typing popup's bar; the bar shows
 # Below zero the exponent continues (÷10^-1 is x10, x10^-1 is ÷10) down to -_TYPE_MAX_SHIFT for decimal
 # fields. The bar normally shows 0..5 and only slides left, to -1..4, -2..3 ..., once the exponent goes negative.
 _MAX_DIGITS = 12    # cap on typed digits
+_DRIFT_TOLERANCE = 1e-4  # a value this close (relatively) to its displayed form counts as that form
 _DIV, _MUL = 'DIV', 'MUL'
 _FINE_EXTRA = 1    # decimals finer the slide step gets while Shift is held
 # Speed-sensitive sliding: below _ACCEL_SLOW pixels per second a drag is one to one; the faster the
@@ -230,10 +231,19 @@ def count_decimals(value: float) -> int:
 
 
 def round_to_display(value: float, precision: Optional[int]) -> float:
-    """``value`` rounded to the decimals the field displays (unchanged when that is unknown)."""
+    """``value`` as the field displays it, but only when the difference is just drift.
+
+    1.19999 on a field showing 3 decimals is displayed as 1.2, and the 0.00001 is float drift,
+    so it counts as 1.2. A small value is a real value, not drift: 0.0005 would round to 0.001
+    and 0.0004 to 0, so those are left alone. Drift is judged relative to the value
+    (``_DRIFT_TOLERANCE``), and a value that would round to zero is never snapped.
+    """
     if precision is None or not math.isfinite(value):
         return value
-    return round(value, precision)
+    shown = round(value, precision)
+    if shown != 0 and abs(value - shown) <= _DRIFT_TOLERANCE * abs(shown):
+        return shown
+    return value
 
 
 def initial_shift(display_value: float, is_int: bool, limit: int = _MAX_SHIFT,
