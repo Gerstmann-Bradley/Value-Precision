@@ -594,6 +594,11 @@ class TargetSet:
     def label(self) -> str:
         return self.lead.label
 
+    @property
+    def precision(self) -> Optional[int]:
+        """Decimals the lead field displays (None when unknown)."""
+        return self.lead.precision
+
     # ---- the lead field ----------------------------------------------------------
     def raw(self) -> float:
         return self.lead.raw()
