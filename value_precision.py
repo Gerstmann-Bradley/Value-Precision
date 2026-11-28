@@ -8,6 +8,7 @@ bl_info = {
     "category": "Interface",
 }
 
+import copy
 import math
 import re
 import struct
@@ -276,11 +277,11 @@ def shift_decimal(value: float, places: int, flip: bool = False) -> float:
 
 
 class Target:
-    """The hovered numeric property: resolved once at invoke, written once at confirm.
+    """One numeric field: a scalar or a single vector component.
 
-    Handles regular RNA properties and ID custom properties (Geometry Nodes inputs), scalars
-    and single vector components, ints and floats. Raises ``ValueError`` for anything else so
-    the caller can simply pass the key press through.
+    Handles regular RNA properties and ID custom properties (Geometry Nodes inputs), ints and
+    floats. Raises ``ValueError`` for anything else so the caller can simply pass the key press
+    through. Fields that are edited together (the axes of a vector) are grouped by ``TargetSet``.
     """
 
     def __init__(self, context, prop_tuple):
@@ -339,6 +340,13 @@ class Target:
                 pass
         self.label = self._label(prop)
         self.soft = self._soft_limits(prop)
+
+    def component(self, index: int) -> 'Target':
+        """The same property viewed as its ``index``-th component (a copy of this field)."""
+        member = copy.copy(self)
+        member.index = index
+        member.multi = False
+        return member
 
     def _label(self, prop) -> str:
         """A name worth showing: the socket / input name rather than 'default_value'.
@@ -485,31 +493,6 @@ class Target:
         """Value as shown -> stored value (degrees -> radians for rotations)."""
         return math.radians(display_value) if self.rotation else display_value
 
-    def raw_values(self) -> list:
-        """Stored values of every component (a one-item list for a scalar)."""
-        value = self.pointer[self.name] if self.custom else getattr(self.pointer, self.name)
-        return [value[i] for i in range(len(value))] if self.array else [value]
-
-    def write_raw_values(self, values) -> None:
-        """Store exact stored values for every component, one by one.
-
-        Components are assigned individually (not by replacing the whole property) so custom
-        properties keep their UI settings such as min / max.
-        """
-        if not self.array:
-            self.write_raw(values[0])
-            return
-        array = self.pointer[self.name] if self.custom else getattr(self.pointer, self.name)
-        for i, value in enumerate(values):
-            array[i] = int(round(value)) if self.is_int else value
-        owner = self.pointer.id_data
-        if owner is not None:
-            owner.update_tag()
-
-    def write_all(self, display_value: float) -> None:
-        """Store the same value (in display units) in every component."""
-        self.write_raw_values([self.to_raw(display_value)] * self.count())
-
     def write_raw(self, raw_value: float) -> None:
         """Store an exact stored value (no unit conversion); used to restore or re-apply."""
         if self.array:
@@ -547,6 +530,110 @@ class Target:
                 owner.keyframe_insert(path, index=index)
         except (AttributeError, RuntimeError, TypeError, ValueError, ReferenceError):
             pass
+
+
+class TargetSet:
+    """The fields edited together: the hovered one (the lead) and the others that go with it.
+
+    For a vector the members are its components. Everything the popup and the slide do to
+    "every axis" goes through here, one member at a time, so each member keeps its own unit
+    conversion, soft limits and int rounding. Calls without a member act on the lead.
+    """
+
+    def __init__(self, members, lead: int = 0):
+        self.members = list(members)
+        self.index = lead  # position of the lead in ``members``
+
+    @classmethod
+    def from_hover(cls, context, prop_tuple) -> 'TargetSet':
+        """Resolve the hovered field; a vector component brings its sibling components along."""
+        target = Target(context, prop_tuple)
+        if target.multi:
+            return cls([target.component(i) for i in range(target.count())], target.index)
+        return cls([target])
+
+    @property
+    def lead(self) -> Target:
+        return self.members[self.index]
+
+    @property
+    def multi(self) -> bool:
+        """True when there is more than the hovered field (the "All" toggle is available)."""
+        return len(self.members) > 1
+
+    @property
+    def is_int(self) -> bool:
+        return self.lead.is_int
+
+    @property
+    def label(self) -> str:
+        return self.lead.label
+
+    # ---- the lead field ----------------------------------------------------------
+    def raw(self) -> float:
+        return self.lead.raw()
+
+    def display(self) -> float:
+        return self.lead.display()
+
+    def write(self, display_value: float, start_raw=None) -> None:
+        self.lead.write(display_value, start_raw)
+
+    def write_raw(self, raw_value: float) -> None:
+        self.lead.write_raw(raw_value)
+
+    def to_display(self, raw_value: float) -> float:
+        return self.lead.to_display(raw_value)
+
+    def to_raw(self, display_value: float) -> float:
+        return self.lead.to_raw(display_value)
+
+    def soft_clamp(self, raw_value: float, start_raw: float) -> float:
+        return self.lead.soft_clamp(raw_value, start_raw)
+
+    # ---- every member ------------------------------------------------------------
+    def count(self) -> int:
+        return len(self.members)
+
+    def raw_values(self) -> list:
+        """Stored value of every member."""
+        return [m.raw() for m in self.members]
+
+    def display_values(self) -> list:
+        """Every member as the user sees it."""
+        return [m.display() for m in self.members]
+
+    def write_raw_values(self, values) -> None:
+        """Store exact stored values, one per member (ints are rounded)."""
+        for member, value in zip(self.members, values):
+            member.write_raw(int(round(value)) if member.is_int else value)
+
+    def write_display_values(self, values) -> None:
+        """Store one value per member, each given in that member's display units."""
+        self.write_raw_values([m.to_raw(v) for m, v in zip(self.members, values)])
+
+    def write_all(self, display_value: float) -> None:
+        """Store the same typed value in every member."""
+        for member in self.members:
+            member.write(display_value)
+
+    def follow(self, delta: float, originals) -> None:
+        """Move every member but the lead by ``delta`` from where it started (``originals``, stored).
+
+        Each member stops at its own soft limits. The lead keeps the value it has now.
+        """
+        values = []
+        for i, (member, original) in enumerate(zip(self.members, originals)):
+            if i == self.index:
+                values.append(member.raw())
+            else:
+                moved = member.to_raw(member.to_display(original) + delta)
+                values.append(member.soft_clamp(moved, original))
+        self.write_raw_values(values)
+
+    def autokey(self, context, member: int = None) -> None:
+        """Auto-key the lead, or the ``member``-th member."""
+        (self.lead if member is None else self.members[member]).autokey(context)
 
 
 # --------------------------------------------------------------------------- drawing
@@ -753,7 +840,7 @@ class VP_OT_entry(Operator):
                                      'Change it in the add-on preferences')
             return {'PASS_THROUGH'}
         try:
-            self._target = Target(context, prop_tuple)
+            self._target = TargetSet.from_hover(context, prop_tuple)
             display = self._target.display()
         except (ValueError, KeyError, AttributeError, TypeError, ReferenceError, RuntimeError):
             return {'PASS_THROUGH'}
@@ -916,7 +1003,7 @@ class VP_OT_entry(Operator):
             return None
         target = self._target
         if state['all_axes'] and state['multi']:
-            values = [target.to_display(raw) for raw in target.raw_values()]
+            values = target.display_values()
         else:
             values = [target.display()]
         if not any(values):
@@ -940,7 +1027,7 @@ class VP_OT_entry(Operator):
             every = state['all_axes'] and state['multi']
             if shifted is not None:
                 if every:
-                    self._target.write_raw_values([self._target.to_raw(v) for v in shifted])
+                    self._target.write_display_values(shifted)
                 else:
                     self._target.write(shifted[0])
             elif every:
@@ -1223,7 +1310,7 @@ class VP_OT_slide(Operator):
                 with context.temp_override(window=window, area=area, region=region):
                     if getattr(bpy.context, 'region_popup', None) is not None:
                         return {'PASS_THROUGH'}
-                    self._target = Target(bpy.context, getattr(bpy.context, 'property', None))
+                    self._target = TargetSet.from_hover(bpy.context, getattr(bpy.context, 'property', None))
                     display = self._target.display()
                     original_raw = self._target.raw()
                     original_all = self._target.raw_values()
@@ -1396,15 +1483,7 @@ class VP_OT_slide(Operator):
         one axis brings the others along at once.
         """
         target = self._target
-        delta = target.display() - self._original_display
-        current = target.raw_values()
-
-        def limited(axis, raw):  # every axis stops at its own soft limits
-            return target.soft_clamp(raw, self._original_all[axis])
-
-        target.write_raw_values([
-            current[axis] if axis == target.index else limited(axis, target.to_raw(target.to_display(raw) + delta))
-            for axis, raw in enumerate(self._original_all)])
+        target.follow(target.display() - self._original_display, self._original_all)
 
     def _write_drag(self, value) -> bool:
         """Write one drag result: ``value`` is the hovered axis in display units, None = back at the anchor.
