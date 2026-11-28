@@ -14,7 +14,7 @@ import re
 import struct
 import time
 from decimal import Decimal
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import blf
 import bpy
@@ -60,10 +60,14 @@ _FINE_EXTRA = 1    # decimals finer the slide step gets while Shift is held
 _ACCEL_SLOW, _ACCEL_FAST, _ACCEL_MAX = 500.0, 3000.0, 2
 _PIXELS_PER_STEP = 10.0  # UI pixels of horizontal drag per step, before the sensitivity multiplier
 _ACCEL_SMOOTHING = 0.04  # seconds over which the measured mouse speed is averaged
+# Package name when installed as a folder, module name when installed as a single .py file
+# (``__package__`` is empty then, and Blender would not find the preferences).
+_ADDON_ID = __package__ or __name__
 _KEYMAPS = []       # (keymap, item) pairs added at register time, removed on unregister
 _shader = None      # cached builtin shader; released in unregister()
 _sliding = False    # True while a slide is in progress (prevents a second one starting)
 _handoff = None     # field and step passed from the typing popup to the slide it starts
+_basket = []        # _Ref entries: the hand-picked fields that are edited together (see "field basket")
 
 
 def key_name(identifier: str) -> str:
@@ -77,7 +81,7 @@ def key_name(identifier: str) -> str:
 class VP_Preferences(AddonPreferences):
     """Add-on preferences: the sliding trigger, the drag distance and the configurable keys."""
 
-    bl_idname = __package__
+    bl_idname = _ADDON_ID
 
     adjust_existing: BoolProperty(
         name='Adjust Existing Value',
@@ -153,11 +157,23 @@ class VP_Preferences(AddonPreferences):
         except (AttributeError, StopIteration, ImportError):
             pass  # keymap not available (e.g. background mode); the rest of the panel still works
 
+        basket = layout.box()
+        basket.label(text='Field basket: hand-pick fields (hover, press the key) to edit them together')
+        try:
+            import rna_keymap_ui
+            keyconfig = context.window_manager.keyconfigs.user
+            keymap = keyconfig.keymaps.get('User Interface')
+            for idname in (VP_OT_basket_toggle.bl_idname, VP_OT_basket_clear.bl_idname):
+                item = next(k for k in keymap.keymap_items if k.idname == idname)
+                rna_keymap_ui.draw_kmi([], keyconfig, keymap, item, basket, 0)
+        except (AttributeError, StopIteration, ImportError):
+            pass
+
 
 def _prefs(context) -> Optional[VP_Preferences]:
     """The addon's preferences, or None when it is not registered as an addon."""
     try:
-        return context.preferences.addons[__package__].preferences
+        return context.preferences.addons[_ADDON_ID].preferences
     except KeyError:
         return None
 
@@ -664,6 +680,104 @@ class TargetSet:
     def autokey(self, context, member: int = None) -> None:
         """Auto-key the lead, or the ``member``-th member."""
         (self.lead if member is None else self.members[member]).autokey(context)
+
+
+# --------------------------------------------------------------------------- field basket
+
+_TARGET_ERRORS = (ValueError, KeyError, AttributeError, TypeError, ReferenceError, RuntimeError)
+# Data-blocks that own a node tree of their own (the tree is not listed in bpy.data.node_groups).
+_NODE_TREE_OWNERS = ('materials', 'worlds', 'scenes', 'lights', 'textures', 'linestyles')
+
+
+class _NotKeepable(ValueError):
+    """The hovered field exists but cannot be remembered (not inside a saved data-block, or linked)."""
+
+
+class _Ref(NamedTuple):
+    """A field in the basket, as a stable address rather than a live pointer.
+
+    Python pointers into Blender data go stale after undo or when a node is deleted, so the basket
+    keeps where to find the field (data-block collection and name, path inside it, vector index)
+    and looks it up again every time it is used.
+    """
+    collection: str   # bpy.data collection holding the data-block, e.g. 'objects'
+    name: str         # name of the data-block
+    sub: str          # '' or 'node_tree' for the node tree embedded in a material, world ...
+    path: str         # data path from the data-block to the property
+    index: int        # vector component (-1 for a scalar)
+
+
+def _locate_id(id_data):
+    """Where to find ``id_data`` again: (collection, name, sub), or None for something unaddressable."""
+    if id_data is None or getattr(id_data, 'library', None) is not None:
+        return None  # not a data-block, or linked from another file (read-only)
+    for prop in bpy.data.bl_rna.properties:
+        if prop.type != 'COLLECTION':
+            continue
+        collection = getattr(bpy.data, prop.identifier, None)
+        if collection is not None and collection.get(id_data.name) == id_data:
+            return prop.identifier, id_data.name, ''
+    if getattr(id_data, 'is_embedded_data', False):
+        for identifier in _NODE_TREE_OWNERS:
+            for owner in getattr(bpy.data, identifier):
+                if getattr(owner, 'node_tree', None) == id_data:
+                    return identifier, owner.name, 'node_tree'
+    return None
+
+
+def _make_ref(owner, path: str, index: int) -> _Ref:
+    """Address of the hovered field (``context.property``); raises ValueError when it cannot be kept."""
+    id_data = owner.id_data
+    located = _locate_id(id_data)
+    if located is None:
+        raise _NotKeepable('This field cannot be added to the basket')
+    base = '' if owner == id_data else owner.path_from_id()  # '' when the owner is the data-block itself
+    full = base + ('' if not base or path.startswith('[') else '.') + path
+    return _Ref(*located, full, index)
+
+
+def _resolve_ref(context, ref: _Ref) -> Optional[Target]:
+    """The field a basket entry points to, or None when it is gone or no longer editable."""
+    try:
+        collection = getattr(bpy.data, ref.collection, None)
+        id_data = collection.get(ref.name) if collection is not None else None
+        if id_data is not None and ref.sub:
+            id_data = getattr(id_data, ref.sub, None)
+        if id_data is None:
+            return None
+        return Target(context, (id_data, ref.path, ref.index))
+    except _TARGET_ERRORS:
+        return None
+
+
+def basket_targets(context) -> list:
+    """Every field in the basket that still exists, as ``Target`` objects (dead entries are dropped)."""
+    alive = [(ref, _resolve_ref(context, ref)) for ref in _basket]
+    _basket[:] = [ref for ref, target in alive if target is not None]
+    return [target for _ref, target in alive if target is not None]
+
+
+def _describe(target: Target) -> str:
+    """Short name for a message: 'Location X', 'Scale Z', or just the label for a scalar."""
+    if not target.array:
+        return target.label
+    try:
+        subtype = target.pointer.bl_rna.properties[target.name].subtype
+    except (AttributeError, KeyError):
+        subtype = ''
+    if subtype in {'XYZ', 'TRANSLATION', 'EULER', 'DIRECTION', 'VELOCITY', 'ACCELERATION', 'XYZ_LENGTH', 'COORDINATES'} \
+            and target.index < 4:
+        return f'{target.label} {"XYZW"[target.index]}'
+    if subtype in {'COLOR', 'COLOR_GAMMA'} and target.index < 4:
+        return f'{target.label} {"RGBA"[target.index]}'
+    if target.name == 'default_value' and subtype not in {'COLOR', 'COLOR_GAMMA'} and target.index < 3:
+        return f'{target.label} {"XYZ"[target.index]}'  # a vector socket on a node
+    return f'{target.label} [{target.index + 1}]'
+
+
+@bpy.app.handlers.persistent
+def _on_file_load(*_args):
+    _basket.clear()  # the names in the basket belong to the previous file
 
 
 # --------------------------------------------------------------------------- drawing
@@ -1642,9 +1756,57 @@ class VP_OT_slide(Operator):
         return {'RUNNING_MODAL'}
 
 
+class VP_OT_basket_toggle(Operator):
+    """Add the hovered field to the basket of fields that are edited together, or take it out."""
+
+    bl_idname = 'value_precision.basket_toggle'
+    bl_label = 'Toggle Field in Basket'
+    bl_description = 'Add the hovered number field to the basket, or remove it if it is already there'
+    bl_options = {'INTERNAL'}
+
+    def invoke(self, context, _event):
+        prop_tuple = getattr(context, 'property', None)
+        if prop_tuple is None:
+            return {'PASS_THROUGH'}
+        try:
+            target = Target(context, prop_tuple)  # validates that it is a numeric, editable field
+            ref = _make_ref(*prop_tuple)
+        except _NotKeepable as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        except _TARGET_ERRORS:
+            return {'PASS_THROUGH'}  # not a field the add-on handles: the key keeps its normal meaning
+        basket_targets(context)  # drop entries that no longer exist
+        name = _describe(target)
+        if ref in _basket:
+            _basket.remove(ref)
+            self.report({'INFO'}, f'Basket: removed {name} ({len(_basket)} left)')
+        else:
+            _basket.append(ref)
+            self.report({'INFO'}, f'Basket: added {name} ({len(_basket)} in basket)')
+        return {'FINISHED'}
+
+
+class VP_OT_basket_clear(Operator):
+    """Empty the basket."""
+
+    bl_idname = 'value_precision.basket_clear'
+    bl_label = 'Clear Basket'
+    bl_description = 'Remove every field from the basket'
+    bl_options = {'INTERNAL'}
+
+    def invoke(self, context, _event):
+        if not _basket:
+            return {'PASS_THROUGH'}
+        count = len(_basket)
+        _basket.clear()
+        self.report({'INFO'}, f'Basket cleared ({count} field{"s" if count != 1 else ""} removed)')
+        return {'FINISHED'}
+
+
 # --------------------------------------------------------------------------- registration
 
-_CLASSES = (VP_Preferences, VP_OT_capture_key, VP_OT_entry, VP_OT_slide)
+_CLASSES = (VP_Preferences, VP_OT_capture_key, VP_OT_entry, VP_OT_slide, VP_OT_basket_toggle, VP_OT_basket_clear)
 _registered = []  # classes that really registered, so unregister never touches the others
 
 
@@ -1661,6 +1823,13 @@ def register():
         keymap = keyconfig.keymaps.new('User Interface', space_type='EMPTY', region_type='WINDOW')
         item = keymap.keymap_items.new(VP_OT_entry.bl_idname, 'ACCENT_GRAVE', 'PRESS')
         _KEYMAPS.append((keymap, item))
+        # The field basket: Shift+` adds / removes the hovered field, Shift+Alt+` empties it.
+        item = keymap.keymap_items.new(VP_OT_basket_toggle.bl_idname, 'ACCENT_GRAVE', 'PRESS', shift=True)
+        _KEYMAPS.append((keymap, item))
+        item = keymap.keymap_items.new(VP_OT_basket_clear.bl_idname, 'ACCENT_GRAVE', 'PRESS', shift=True, alt=True)
+        _KEYMAPS.append((keymap, item))
+        if _on_file_load not in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.append(_on_file_load)
         # Middle mouse: View2D handles it first for panning (sidebars, Properties, node editor), so
         # the slide entry goes to the head of those keymaps. Anything that is not a numeric field
         # returns PASS_THROUGH and native panning continues.
@@ -1681,6 +1850,9 @@ def unregister():
         except (RuntimeError, ReferenceError):
             pass  # already gone, e.g. the key configuration was reloaded
     _KEYMAPS.clear()
+    if _on_file_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_on_file_load)
+    _basket.clear()
     for cls in reversed(_registered):
         try:
             bpy.utils.unregister_class(cls)
