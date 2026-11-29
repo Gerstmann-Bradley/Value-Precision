@@ -70,7 +70,7 @@ class VP_Preferences(AddonPreferences):
     sign_key: StringProperty(name='Sign Key', description='Switch between positive and negative', default='V')
     all_key: StringProperty(
         name='All Axes Key',
-        description='Toggle applying the change to every axis of a vector, while typing or sliding',
+        description='Toggle applying the change to every axis of a vector, or to the whole field basket, while typing or sliding',
         default='A')
     slide_trigger: EnumProperty(
         name='Slide Trigger',
@@ -262,7 +262,7 @@ def _draw(state: dict) -> None:
     # Coarser key first, finer key second: left to right matches the direction of the bar.
     hint_keys = (f"{state['coarser_name']} / {state['finer_name']}: exponent   "
                  f"{state['mode_name']}: ÷ ×   {state['sign_name']}: + −"
-                 + (f"   {state['all_name']}: all axes" if state['multi'] else ''))
+                 + (f"   {state['all_name']}: {state['all_hint']}" if state['multi'] else ''))
     hint_actions = 'Space: apply   MMB: slide   RMB: cancel'
     has_mode = not state['is_int']  # integer fields are always multiply
 
@@ -270,7 +270,7 @@ def _draw(state: dict) -> None:
     pad = 10 * scale
     gap = pad * .5
     blf.size(0, base)
-    all_w = blf.dimensions(0, 'All Axes')[0] + pad * 1.4  # width of the note beside the title of vector fields
+    all_w = blf.dimensions(0, state['all_label'])[0] + pad * 1.4  # width of the note beside the title of vector fields
     title_w = blf.dimensions(0, title)[0] + ((gap + all_w) if state['multi'] else 0)
     blf.size(0, big)
     main_w = blf.dimensions(0, main)[0]
@@ -353,7 +353,7 @@ def _draw(state: dict) -> None:
         state['all_rect'] = rect
         on = state['all_axes']
         _fill(*rect, selected if on else track_bg, radius * .6)
-        _text('All Axes', base, rect, text_sel if on else text_c, 'CENTER')
+        _text(state['all_label'], base, rect, text_sel if on else text_c, 'CENTER')
     gpu.state.blend_set('NONE')
 
 # --------------------------------------------------------------------------- operator
@@ -377,7 +377,7 @@ class VP_OT_entry(Operator):
                                      'Change it in the add-on preferences')
             return {'PASS_THROUGH'}
         try:
-            self._target = TargetSet.from_hover(context, prop_tuple)
+            self._target = TargetSet.for_hover(context, prop_tuple)
             display = self._target.display()
         except (ValueError, KeyError, AttributeError, TypeError, ReferenceError, RuntimeError):
             return {'PASS_THROUGH'}
@@ -429,8 +429,10 @@ class VP_OT_entry(Operator):
             'finer_name': key_name(finer),
             'mode_name': key_name(mode_key),
             'sign_name': key_name(sign_key),
-            'multi': self._target.multi,   # hovered field is one axis of a vector
-            'all_axes': False,             # apply the typed value to every axis
+            'multi': self._target.multi,   # hovered field is one axis of a vector, or in the basket
+            'all_axes': self._target.basket,  # apply the typed value to every axis (on from the start for a basket)
+            'all_label': self._target.toggle_label,
+            'all_hint': self._target.toggle_hint,
             'all_rect': None,              # rectangle of the "All" toggle, set by _draw
             'all_name': key_name(all_key),
         }
@@ -695,10 +697,10 @@ def register():
         keymap = keyconfig.keymaps.new('User Interface', space_type='EMPTY', region_type='WINDOW')
         item = keymap.keymap_items.new(VP_OT_entry.bl_idname, 'ACCENT_GRAVE', 'PRESS')
         _KEYMAPS.append((keymap, item))
-        # The field basket: Shift+` adds / removes the hovered field, Shift+Alt+` empties it.
+        # The field basket: Shift+` adds / removes the hovered field, Alt+` empties it.
         item = keymap.keymap_items.new(VP_OT_basket_toggle.bl_idname, 'ACCENT_GRAVE', 'PRESS', shift=True)
         _KEYMAPS.append((keymap, item))
-        item = keymap.keymap_items.new(VP_OT_basket_clear.bl_idname, 'ACCENT_GRAVE', 'PRESS', shift=True, alt=True)
+        item = keymap.keymap_items.new(VP_OT_basket_clear.bl_idname, 'ACCENT_GRAVE', 'PRESS', alt=True)
         _KEYMAPS.append((keymap, item))
         if _on_file_load not in bpy.app.handlers.load_post:
             bpy.app.handlers.load_post.append(_on_file_load)

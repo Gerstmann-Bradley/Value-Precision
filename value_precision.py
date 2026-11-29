@@ -445,9 +445,10 @@ class TargetSet:
     conversion, soft limits and int rounding. Calls without a member act on the lead.
     """
 
-    def __init__(self, members, lead: int = 0):
+    def __init__(self, members, lead: int = 0, basket: bool = False):
         self.members = list(members)
-        self.index = lead  # position of the lead in ``members``
+        self.index = lead     # position of the lead in ``members``
+        self.basket = basket  # True when the members are the hand-picked field basket
 
     @classmethod
     def from_hover(cls, context, prop_tuple) -> 'TargetSet':
@@ -456,6 +457,33 @@ class TargetSet:
         if target.multi:
             return cls([target.component(i) for i in range(target.count())], target.index)
         return cls([target])
+
+    @classmethod
+    def for_hover(cls, context, prop_tuple) -> 'TargetSet':
+        """Like ``from_hover``, but when the hovered field is in the basket, edit the whole basket."""
+        target = Target(context, prop_tuple)  # raises for anything that is not an editable number
+        if _basket:  # nothing to look up (and no cost) while the basket is empty
+            try:
+                ref = _make_ref(*prop_tuple)
+            except _TARGET_ERRORS:
+                ref = None
+            if ref is not None and ref in _basket:
+                members = basket_targets(context)  # also drops entries that no longer exist
+                if len(members) > 1 and ref in _basket:
+                    return cls(members, _basket.index(ref), basket=True)
+        if target.multi:
+            return cls([target.component(i) for i in range(target.count())], target.index)
+        return cls([target])
+
+    @property
+    def toggle_hint(self) -> str:
+        """What the all-members key does, for the hint line."""
+        return 'whole basket' if self.basket else 'all axes'
+
+    @property
+    def toggle_label(self) -> str:
+        """Text of the all-members switch in the popup and the slide panel."""
+        return f'Basket: {len(self.members)}' if self.basket else 'All Axes'
 
     @property
     def lead(self) -> Target:
@@ -783,12 +811,12 @@ def _draw_slide(state: dict) -> None:
     main = state['value_text']
     step_line = f"step   {operator} 10^{state['eff_shift']}   =   {step_text}"
     hint = (f"{state['coarser_name']} / {state['finer_name']}: step   {state['mode_name']}: ÷ ×   "
-            + (f"{state['all_name']}: all axes   " if state['multi'] else '')
+            + (f"{state['all_name']}: {state['all_hint']}   " if state['multi'] else '')
             + "Shift: finer   RMB: cancel")
 
     pad = 10 * scale
     blf.size(0, base)
-    all_w = blf.dimensions(0, 'All Axes')[0] + pad * 1.4  # the same note as in the typing popup
+    all_w = blf.dimensions(0, state['all_label'])[0] + pad * 1.4  # the same note as in the typing popup
     widths = [blf.dimensions(0, title)[0] + ((pad * .5 + all_w) if state['multi'] else 0),
               blf.dimensions(0, step_line)[0]]
     blf.size(0, big)
@@ -826,7 +854,7 @@ def _draw_slide(state: dict) -> None:
         rect = (left + width - pad - all_w, y + base * .15, all_w, heights[3] - base * .3)
         on = state['all_axes']
         _fill(*rect, selected if on else _mix(inner, _rgba(menu.outline), .35), radius * .6)
-        _text('All Axes', base, rect, text_sel if on else text_c, 'CENTER')
+        _text(state['all_label'], base, rect, text_sel if on else text_c, 'CENTER')
     gpu.state.blend_set('NONE')
 
 
@@ -874,7 +902,7 @@ class VP_OT_slide(Operator):
                 with context.temp_override(window=window, area=area, region=region):
                     if getattr(bpy.context, 'region_popup', None) is not None:
                         return {'PASS_THROUGH'}
-                    self._target = TargetSet.from_hover(bpy.context, getattr(bpy.context, 'property', None))
+                    self._target = TargetSet.for_hover(bpy.context, getattr(bpy.context, 'property', None))
                     display = self._target.display()
                     original_raw = self._target.raw()
                     original_all = self._target.raw_values()
@@ -911,7 +939,7 @@ class VP_OT_slide(Operator):
             # typing starts it at 0 decimals, but a slide starts at 0.1, because whole steps are too
             # coarse for a drag. Holding Shift then gives 0.01. A field that already has decimals
             # slides in steps of its last decimal, as before.
-            all_axes = False
+            all_axes = self._target.basket  # a basket is meant to be edited together; A narrows it to one
             if self._target.is_int:
                 mode, shift = _MUL, 0
             else:
@@ -944,7 +972,9 @@ class VP_OT_slide(Operator):
             'coarser_name': key_name(coarser),
             'finer_name': key_name(finer),
             'mode_name': key_name(mode_key),
-            'multi': self._target.multi,    # hovered field is one axis of a vector
+            'multi': self._target.multi,    # hovered field is one axis of a vector, or in the basket
+            'all_label': self._target.toggle_label,
+            'all_hint': self._target.toggle_hint,
             'all_axes': all_axes,           # move every axis together
             'all_name': key_name(all_key),
         }
