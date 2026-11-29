@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Value Precision",
     "author": "Bradley Animation",
-    "version": (1, 0, 0),
+    "version": (2, 0, 0),
     "blender": (4, 2, 0),
     "location": "Hover a number field: press ` to type, hold middle mouse to slide",
     "description": "Type digits for exact decimals, slide values in clean steps.",
