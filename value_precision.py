@@ -339,18 +339,41 @@ class Target:
             return (None, None)
         return (low, high)
 
+    @staticmethod
+    def _temporary_limit(start: float) -> float:
+        """Temporary limit for a slide that starts beyond a soft limit (``start`` is its distance from zero).
+
+        It is the next multiple of the value's own magnitude (the largest power of ten not above it):
+        125 -> 200, 200 -> 300, 350 -> 400, 1250 -> 2000, 0.37 -> 0.5. When that would leave less than
+        a quarter of the value as room (190 -> 200), it moves up one more multiple, so there is always
+        useful room to slide.
+        """
+        step = 10.0 ** math.floor(math.log10(start))
+        limit = (math.floor(start / step + 1e-9) + 1) * step
+        while limit < start * 1.25:
+            limit += step
+        return limit
+
     def soft_clamp(self, raw_value: float, start_raw: float) -> float:
         """Keep a slid value inside the soft limits.
 
-        The range is widened to include ``start_raw``: a value that already sits outside the
-        limits (typed there) is not pulled back, but cannot move further out, and moving back
-        in works straight away.
+        A side whose limit the start value (``start_raw``, the value when the slide began) is
+        already beyond gets a temporary limit instead (see ``_temporary_limit``): 125 with a soft
+        maximum of 100 can slide up to 200. Only that side changes; the other limit stays as it
+        is. The next slide starts from the new value, so a value that is back inside the range is
+        limited by the real soft limits again.
         """
         low, high = self.soft
+        # A little slack so float32 storage (0.1 is stored as 0.10000000149...) never counts as "outside".
+        slack = lambda limit: max(1e-6, abs(limit) * 1e-5)
         if low is not None:
-            raw_value = max(raw_value, min(low, start_raw))
+            if start_raw < low - slack(low):
+                low = -self._temporary_limit(abs(start_raw))
+            raw_value = max(raw_value, low)
         if high is not None:
-            raw_value = min(raw_value, max(high, start_raw))
+            if start_raw > high + slack(high):
+                high = self._temporary_limit(abs(start_raw))
+            raw_value = min(raw_value, high)
         return raw_value
 
     def raw(self) -> float:
