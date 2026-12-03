@@ -4,7 +4,7 @@ A Blender add-on that allows you to input or modify values more precisely. Made 
 It works everywhere in Blender. For simplicity, most demonstrations use Geometry Nodes as an example.
 
 # Type Values
-1. Hover your mouse to the socket and hit shortcut, by default as "`"
+1. Hover your mouse to the socket and hit shortcut, by default as **"`" (backtick)**
 
    (the Backtick key under the Esc and on the left of "1")
 
@@ -67,22 +67,6 @@ This implementation also opens a different workflow.
 
 2. it will apply the value first and then start scrolling at the same precision for fine tuning.
 
-# All Axes Support for Vectors
-1. By default, when the mouse hovers on vector socket. Whether you Type Value or Slide value, it work on the axis you selected.
-
-2. However, there's an additional "All Axes" option, whether you click it, or use Shortcut A, it will apply the changes to all Shortcuts.
-
-<img width="398" height="202" alt="image" src="https://github.com/user-attachments/assets/02a7ba7d-b1b0-4895-8fcf-7322a1685364" />
-
-A. Typing Values will apply the same values to All Axes
-
-B. Sliding Values will slide each axis differently but at the same precision. For example if you hover on axis X to start with:
-
-```
-X: 0.05 -> X: 0.06
-Y: 1.00 -> Y: 1.01
-```
-
 # Ajusting Existing Values
 
 0. By Default, Adjust Existing Value Option is turned on in Preference.
@@ -104,3 +88,39 @@ here, decreasing the decimal places by 1 is equivalent to multiplying the value 
 3. When you apply the change, the existing values are adjusted accordingly, turning 0.59 into 5.9.
 
 <img width="369" height="66" alt="image" src="https://github.com/user-attachments/assets/3db18bca-ed5c-4984-b45d-cc67002133db" />
+
+# All Axes Support for Vectors
+1. By default, when the mouse hovers on vector socket. Whether you Type Value or Slide value, it work on the axis you selected.
+
+2. However, there's an additional "All Axes" option, whether you click it, or use Shortcut A, it will apply the changes to all Shortcuts.
+
+<img width="398" height="202" alt="image" src="https://github.com/user-attachments/assets/02a7ba7d-b1b0-4895-8fcf-7322a1685364" />
+
+A. Typing Values will apply the same values to All Axes
+
+B. Sliding Values will slide each axis differently but at the same precision. For example if you hover on axis X to start with:
+
+```
+X: 0.05 -> X: 0.06
+Y: 1.00 -> Y: 1.01
+```
+
+# Basket System to Support on Multiple Float Sockets (v2.0.0)
+
+Combine XYZ nodes, for example, won't automatically be recognized as vectors because each socket is treated as a separate float.
+
+To solve this limitation, the add-on provides a Basket System.
+
+1. By default, hover over a socket and press the shortcut **Shift + ` (Backtick)** to add its value to the basket.
+
+2. Repeating this will add multiple items to the basket. You can include sockets from the same node or from multiple different nodes.
+
+3. Press the shortcut `A` to enable the basket. You can then edit values in the same way as with "All Axes Support for Vectors".
+
+4. To clear the entire basket, press **Alt + `**.
+
+Or to remove a specific item, hover over its socket and press **Shift + `** again.
+
+Unfortunately, due to limitation as an addon, **there's no good way to indicate which sockets are in the basket.**
+
+**However considering this likely happens only in a brief moment, users should have remembered their baskets and clean it on time.**
