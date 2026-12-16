@@ -114,12 +114,19 @@ To solve this limitation, the add-on provides a Basket System.
 1. By default, hover over a socket and press the shortcut **Shift + ` (Backtick)** to add its value to the basket.
 
 2. Repeating this will add multiple items to the basket. You can include sockets from the same node or from multiple different nodes.
+<img width="985" height="444" alt="image" src="https://github.com/user-attachments/assets/9d750a6b-d402-4724-82fa-0f556a2f4a19" />
 
-3. Press the shortcut `A` to enable the basket. You can then edit values in the same way as with "All Axes Support for Vectors".
+4. Press the shortcut `A` to enable or disable the basket. You can then edit values in the same way as with "All Axes Support for Vectors".
+<img width="929" height="444" alt="image" src="https://github.com/user-attachments/assets/8b95c1d0-475d-4967-a4be-76542e6b0b2b" />
+<img width="928" height="441" alt="image" src="https://github.com/user-attachments/assets/98a7f576-d27c-4010-896a-7a4804b0b624" />
 
-4. To clear the entire basket, press **Alt + `**.
+5. To clear the entire basket, press **Alt + `**.
+<img width="950" height="441" alt="image" src="https://github.com/user-attachments/assets/4550e862-8649-42a7-ae5f-87b5b5bc32b4" />
 
 Or to remove a specific item, hover over its socket and press **Shift + `** again.
+
+All Shortcuts are modifiable in the preference.
+<img width="649" height="121" alt="image" src="https://github.com/user-attachments/assets/2e8e9580-45d7-41a7-9792-c26f1bd901b0" />
 
 Unfortunately, due to limitation as an addon, **there's no good way to indicate which sockets are in the basket.**
 
