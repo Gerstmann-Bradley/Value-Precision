@@ -1,5 +1,5 @@
 # Value-Precision
-A Blender add-on that allows you to input or modify values more precisely. Made with Claude.
+A Blender add-on that allows you to input or modify values more precisely. Made with Claude Assistance.
 
 It works everywhere in Blender. For simplicity, most demonstrations use Geometry Nodes as an example.
 
